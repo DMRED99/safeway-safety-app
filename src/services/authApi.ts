@@ -66,6 +66,11 @@ export class ApiRequestError extends Error {
   }
 }
 
+const DEFAULT_HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Requested-With': 'safeway-app',
+};
+
 async function parseJsonResponse<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
@@ -90,16 +95,19 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
 }
 
 export async function getEmailServiceStatus(): Promise<EmailServiceStatus> {
-  const res = await fetch('/api/auth/email-status');
+  const res = await fetch('/api/auth/email-status', {
+    credentials: 'same-origin',
+  });
   return parseJsonResponse<EmailServiceStatus>(res);
 }
 
 export async function requestRegistrationOtp(
   payload: RequestOtpPayload
 ): Promise<RequestOtpResult> {
-  const res = await fetch('/api/auth/request-otp', {
+  const res = await fetch('/api/send-otp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    headers: DEFAULT_HEADERS,
     body: JSON.stringify(payload),
   });
   return parseJsonResponse<RequestOtpResult>(res);
@@ -111,7 +119,8 @@ export async function verifyRegistrationOtp(
 ): Promise<VerifyOtpResult> {
   const res = await fetch('/api/auth/verify-otp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    headers: DEFAULT_HEADERS,
     body: JSON.stringify({ email, otp }),
   });
   return parseJsonResponse<VerifyOtpResult>(res);
@@ -123,7 +132,8 @@ export async function loginWithPassword(
 ): Promise<AuthSessionResult> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    headers: DEFAULT_HEADERS,
     body: JSON.stringify({ email, password }),
   });
   return parseJsonResponse<AuthSessionResult>(res);
@@ -132,6 +142,8 @@ export async function loginWithPassword(
 export async function loginAsDemoUser(): Promise<AuthSessionResult> {
   const res = await fetch('/api/auth/demo', {
     method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'X-Requested-With': 'safeway-app' },
   });
   return parseJsonResponse<AuthSessionResult>(res);
 }
@@ -139,11 +151,12 @@ export async function loginAsDemoUser(): Promise<AuthSessionResult> {
 export async function updateServerProfile(
   token: string,
   profile: UserProfile
-): Promise<{ user: UserProfile }> {
+): Promise<{ user: UserProfile; token?: string }> {
   const res = await fetch('/api/auth/profile', {
     method: 'PUT',
+    credentials: 'same-origin',
     headers: {
-      'Content-Type': 'application/json',
+      ...DEFAULT_HEADERS,
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
@@ -156,13 +169,17 @@ export async function updateServerProfile(
       preferences: profile.preferences,
     }),
   });
-  return parseJsonResponse<{ user: UserProfile }>(res);
+  return parseJsonResponse<{ user: UserProfile; token?: string }>(res);
 }
 
 export async function logoutSession(token: string): Promise<void> {
   await fetch('/api/auth/logout', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    credentials: 'same-origin',
+    headers: {
+      'X-Requested-With': 'safeway-app',
+      Authorization: `Bearer ${token}`,
+    },
   }).catch(() => {
     // Ignore network error on logout cleanup
   });

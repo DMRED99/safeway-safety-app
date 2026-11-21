@@ -62,7 +62,12 @@ export default function App() {
     setCurrentUser(updated);
     if (authToken) {
       void updateServerProfile(authToken, updated)
-        .then((res) => setCurrentUser(res.user))
+        .then((res) => {
+          setCurrentUser(res.user);
+          if (res.token) {
+            setAuthToken(res.token);
+          }
+        })
         .catch(() => {
           // Retain current in-memory update if offline
         });
