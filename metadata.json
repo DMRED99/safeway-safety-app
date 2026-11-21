@@ -1,0 +1,8 @@
+{
+  "name": "SAFEWAY",
+  "description": "SAFEWAY — Your Safer Journey. Women's safety route planning, Kolkata safety mapping, area reporting, and demonstration SOS readiness for college students and working women in Kolkata, India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
