@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import Ably from 'ably';
 import {
   AlertTriangle,
   Check,
@@ -6,11 +7,22 @@ import {
   Info,
   Phone,
   Plus,
+  Radio,
   RotateCcw,
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { EmergencyContact, UserProfile } from '../types';
+
+const ABLY_SOS_CHANNEL = 'safeway-sos';
+const ABLY_SOS_EVENT = 'sos-triggered';
+
+interface HardwareSosEvent {
+  eventId: string;
+  deviceId: string;
+  event: string;
+  receivedAt: string;
+}
 
 interface SosViewProps {
   currentUser: UserProfile | null;
@@ -26,6 +38,8 @@ export const SosView: React.FC<SosViewProps> = ({
   const [holdProgress, setHoldProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
   const [demoTriggeredAt, setDemoTriggeredAt] = useState<string | null>(null);
+  const [hardwareEvent, setHardwareEvent] = useState<HardwareSosEvent | null>(null);
+  const [realtimeError, setRealtimeError] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
 
   const [newName, setNewName] = useState('');
@@ -34,10 +48,111 @@ export const SosView: React.FC<SosViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
+  const lastHandledEventIdRef = useRef<string | null>(null);
 
   const selectedContacts = contacts.filter((c) => c.notifyInDemoSos);
   const userName = currentUser?.fullName ?? 'SAFEWAY Commuter';
   const userHub = currentUser?.primaryHub ?? 'Kolkata, West Bengal';
+
+  // Subscribe to real-time ESP32-C6 SOS alerts via Ably Token Auth (/api/ably-token)
+  useEffect(() => {
+    let disposed = false;
+    let client: Ably.Realtime | null = null;
+    let channel: Ably.RealtimeChannel | null = null;
+
+    const connectRealtime = async () => {
+      try {
+        // Check token endpoint first so unconfigured ABLY_API_KEY shows a clear message without retry spam
+        const probe = await fetch('/api/ably-token', { cache: 'no-store' });
+        if (!probe.ok) {
+          const data = (await probe.json().catch(() => ({}))) as { error?: string };
+          if (!disposed) {
+            setRealtimeError(
+              data.error ||
+                'Real-time ESP32-C6 listener unavailable. Configure ABLY_API_KEY on the server.'
+            );
+          }
+          return;
+        }
+
+        if (disposed) return;
+        setRealtimeError(null);
+
+        client = new Ably.Realtime({
+          authUrl: '/api/ably-token',
+          autoConnect: true,
+        });
+
+        client.connection.on('failed', () => {
+          if (!disposed) {
+            setRealtimeError(
+              'Real-time Ably connection failed. Verify ABLY_API_KEY configuration on the server.'
+            );
+          }
+        });
+
+        channel = client.channels.get(ABLY_SOS_CHANNEL);
+        await channel.subscribe(ABLY_SOS_EVENT, (message) => {
+          if (disposed) return;
+
+          const data =
+            message.data && typeof message.data === 'object'
+              ? (message.data as Record<string, unknown>)
+              : {};
+          const eventId =
+            typeof data.eventId === 'string'
+              ? data.eventId
+              : message.id || `evt_${Date.now()}`;
+
+          // Idempotency guard against duplicate deliveries on reconnect
+          if (lastHandledEventIdRef.current === eventId) return;
+          lastHandledEventIdRef.current = eventId;
+
+          const deviceId =
+            typeof data.device_id === 'string' ? data.device_id : 'SAFEWAY-ESP32';
+          const eventName = typeof data.event === 'string' ? data.event : 'SOS';
+          const isoTime =
+            typeof data.receivedAt === 'string'
+              ? data.receivedAt
+              : new Date().toISOString();
+
+          const parsedDate = new Date(isoTime);
+          const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+          const formattedTime = safeDate.toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+
+          setHardwareEvent({
+            eventId,
+            deviceId,
+            event: eventName,
+            receivedAt: formattedTime,
+          });
+          setDemoTriggeredAt(formattedTime);
+        });
+      } catch {
+        if (!disposed) {
+          setRealtimeError(
+            'Unable to connect to real-time ESP32-C6 SOS channel. Check network or server configuration.'
+          );
+        }
+      }
+    };
+
+    void connectRealtime();
+
+    return () => {
+      disposed = true;
+      if (channel) {
+        channel.unsubscribe(ABLY_SOS_EVENT);
+      }
+      if (client) {
+        client.close();
+      }
+    };
+  }, []);
 
   const stopHold = () => {
     setIsHolding(false);
@@ -68,6 +183,7 @@ export const SosView: React.FC<SosViewProps> = ({
           timerRef.current = null;
         }
         setIsHolding(false);
+        setHardwareEvent(null);
         setDemoTriggeredAt(
           new Date().toLocaleTimeString('en-IN', {
             hour: '2-digit',
@@ -88,6 +204,7 @@ export const SosView: React.FC<SosViewProps> = ({
   }, []);
 
   const handleInstantPreview = () => {
+    setHardwareEvent(null);
     setDemoTriggeredAt(
       new Date().toLocaleTimeString('en-IN', {
         hour: '2-digit',
@@ -99,6 +216,7 @@ export const SosView: React.FC<SosViewProps> = ({
 
   const handleResetDemo = () => {
     setDemoTriggeredAt(null);
+    setHardwareEvent(null);
     setHoldProgress(0);
   };
 
@@ -193,10 +311,20 @@ export const SosView: React.FC<SosViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Reset Demo
+                {hardwareEvent ? 'Clear Alert' : 'Reset Demo'}
               </button>
             )}
           </div>
+
+          {realtimeError && (
+            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-start gap-2.5 text-left">
+              <Info className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+              <p className="text-xs text-slate-600 leading-relaxed">
+                <strong className="text-[#111936]">Hardware SOS listener not active:</strong>{' '}
+                {realtimeError}
+              </p>
+            </div>
+          )}
 
           {!demoTriggeredAt ? (
             <div className="py-8 flex flex-col items-center text-center">
@@ -270,22 +398,51 @@ export const SosView: React.FC<SosViewProps> = ({
             </div>
           ) : (
             <div className="py-6 space-y-5">
-              {/* Honest Demonstration State Box */}
-              <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-5">
-                <div className="flex items-start gap-3">
-                  <Info className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
-                  <div>
-                    <h2 className="font-display text-base font-bold text-rose-950">
-                      Demonstration Mode Activated at {demoTriggeredAt} — No Real Alert Was Sent
-                    </h2>
-                    <p className="mt-1 text-xs text-rose-900 leading-relaxed">
-                      SAFEWAY is running in prototype demonstration mode. No SMS, push alert, or
-                      police dispatch was transmitted. Below is the structured check-in payload you
-                      can copy manually or dial real emergency services directly.
-                    </p>
+              {hardwareEvent ? (
+                /* Live ESP32-C6 Hardware SOS Alert */
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-300 bg-rose-50 p-5"
+                >
+                  <div className="flex items-start gap-3">
+                    <Radio className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <h2 className="font-display text-base font-bold text-rose-950">
+                        Hardware SOS Alert Received — {hardwareEvent.deviceId}
+                      </h2>
+                      <p className="mt-1 text-xs text-rose-900 leading-relaxed">
+                        A real-time <strong className="font-mono">{hardwareEvent.event}</strong>{' '}
+                        trigger was delivered from{' '}
+                        <strong className="font-mono">{hardwareEvent.deviceId}</strong> at{' '}
+                        <span className="font-mono tabular-nums font-semibold">
+                          {hardwareEvent.receivedAt}
+                        </span>
+                        . Reference ID:{' '}
+                        <span className="font-mono tabular-nums">{hardwareEvent.eventId}</span>.
+                        Automated SMS or police dispatch is not active in Demonstration Mode — use
+                        the direct call shortcuts below if this is a real emergency.
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                /* Honest Demonstration State Box */
+                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-5">
+                  <div className="flex items-start gap-3">
+                    <Info className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+                    <div>
+                      <h2 className="font-display text-base font-bold text-rose-950">
+                        Demonstration Mode Activated at {demoTriggeredAt} — No Real Alert Was Sent
+                      </h2>
+                      <p className="mt-1 text-xs text-rose-900 leading-relaxed">
+                        SAFEWAY is running in prototype demonstration mode. No SMS, push alert, or
+                        police dispatch was transmitted. Below is the structured check-in payload
+                        you can copy manually or dial real emergency services directly.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Prepared Payload Preview */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/60">

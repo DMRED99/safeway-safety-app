@@ -70,8 +70,8 @@ export interface ServerlessRequest extends IncomingMessage {
 }
 
 export interface ServerlessResponse extends ServerResponse {
-  status?: (code: number) => ServerlessResponse;
-  json?: (body: unknown) => void;
+  status: (code: number) => ServerlessResponse;
+  json: (body: unknown) => void;
 }
 
 const ALLOWED_ROLES = new Set<CommuterRole>([

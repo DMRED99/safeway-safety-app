@@ -14,6 +14,8 @@ import {
   handleUpdateProfile,
   handleVerifyOtp,
 } from './api/_lib/authCore.js';
+import sosHandler from './api/sos.js';
+import ablyTokenHandler from './api/ably-token.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,6 +48,12 @@ async function startServer() {
     void handleUpdateProfile(req, res);
   });
   app.post('/api/auth/logout', (req: Request, res: Response) => handleLogout(req, res));
+  app.all('/api/sos', (req: Request, res: Response) => {
+    void sosHandler(req, res);
+  });
+  app.all('/api/ably-token', (req: Request, res: Response) => {
+    void ablyTokenHandler(req, res);
+  });
 
   // Unknown API routes return clean JSON 404
   app.use('/api', (_req: Request, res: Response) => {

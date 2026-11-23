@@ -7,6 +7,12 @@
     "api/send-otp.ts": {
       "maxDuration": 15
     },
+    "api/sos.ts": {
+      "maxDuration": 15
+    },
+    "api/ably-token.ts": {
+      "maxDuration": 15
+    },
     "api/auth/*.ts": {
       "maxDuration": 15
     }
